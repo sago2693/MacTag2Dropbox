@@ -1,4 +1,5 @@
 import dropbox
+from dropbox import DropboxOAuth2FlowNoRedirect
 from dropbox.exceptions import ApiError
 import glob
 from io import BytesIO
@@ -10,9 +11,107 @@ from tkinter import Tk, filedialog, Toplevel, Button, Scrollbar, ttk, Label
 import tkinter.simpledialog as simpledialog
 import re
 import unicodedata
-
-import os
+import webbrowser
+import json
+import time
 import sys
+
+# Your Dropbox app credentials
+APP_KEY = "YOUR_APP_KEY"  # Replace with your Dropbox App Key
+APP_SECRET = "YOUR_APP_SECRET"  # Replace with your Dropbox App Secret
+TOKEN_FILE = os.path.expanduser("~/.dropbox_tokens.json")  # Store tokens in user's home directory
+
+def get_dropbox_client():
+    """
+    Handles Dropbox authentication using OAuth2 flow.
+    Returns an authenticated Dropbox client.
+    """
+    # Check for saved tokens
+    if os.path.exists(TOKEN_FILE):
+        with open(TOKEN_FILE, 'r') as f:
+            try:
+                token_data = json.load(f)
+                
+                # Check if access token is still valid
+                if token_data.get('expires_at', 0) > time.time():
+                    print("Using existing access token")
+                    return dropbox.Dropbox(token_data['access_token'])
+                
+                # Try to refresh token
+                if 'refresh_token' in token_data:
+                    try:
+                        print("Refreshing access token...")
+                        dbx = dropbox.Dropbox(
+                            oauth2_refresh_token=token_data['refresh_token'],
+                            app_key=APP_KEY,
+                            app_secret=APP_SECRET
+                        )
+                        
+                        # Save new access token
+                        token_data['access_token'] = dbx._oauth2_access_token
+                        token_data['expires_at'] = time.time() + 14400  # Typical 4-hour expiry
+                        
+                        with open(TOKEN_FILE, 'w') as f:
+                            json.dump(token_data, f)
+                        
+                        print("Token refreshed successfully")
+                        return dbx
+                    except Exception as e:
+                        print(f"Error refreshing token: {e}")
+            except json.JSONDecodeError:
+                print("Token file is corrupted, starting new authentication")
+    
+    # Start the OAuth2 flow
+    flow = DropboxOAuth2FlowNoRedirect(APP_KEY, APP_SECRET, token_access_type='offline')
+    authorize_url = flow.start()
+    
+    # Display instructions to the user
+    message = (
+        "1. A web page will open. Click 'Allow' to authorize this app.\n"
+        "2. Copy the authorization code from the browser.\n"
+        "3. Paste it in the dialog box that appears next."
+    )
+    
+    # Show instruction dialog
+    root = Tk()
+    root.withdraw()
+    dialog = Toplevel(root)
+    dialog.title("Dropbox Authorization")
+    Label(dialog, text=message, padx=20, pady=20).pack()
+    Button(dialog, text="Open Authorization Page", 
+           command=lambda: webbrowser.open(authorize_url)).pack(pady=10)
+    Button(dialog, text="Continue", command=dialog.destroy).pack(pady=10)
+    dialog.wait_window()
+    
+    # Get the authorization code
+    auth_code = simpledialog.askstring("Dropbox Authorization", "Enter the authorization code:")
+    root.destroy()
+    
+    if not auth_code:
+        print("Authorization canceled. Exiting.")
+        return None
+    
+    # Finish the OAuth flow
+    try:
+        oauth_result = flow.finish(auth_code)
+        
+        # Save tokens for future use
+        token_data = {
+            'access_token': oauth_result.access_token,
+            'refresh_token': oauth_result.refresh_token,
+            'expires_at': time.time() + oauth_result.expires_in
+        }
+        
+        os.makedirs(os.path.dirname(TOKEN_FILE), exist_ok=True)
+        with open(TOKEN_FILE, 'w') as f:
+            json.dump(token_data, f)
+        
+        print("Authentication successful!")
+        return dropbox.Dropbox(oauth_result.access_token)
+    
+    except Exception as e:
+        print(f"Authentication error: {e}")
+        return None
 
 def get_resource_path(relative_path):
     """ Get absolute path to resource, works for development and PyInstaller """
@@ -20,11 +119,10 @@ def get_resource_path(relative_path):
         return os.path.join(sys._MEIPASS, relative_path)
     return os.path.join(os.path.abspath("."), relative_path)
 
-# Update image paths:
+# Update image paths with the instructions:
 image1_path = get_resource_path("images/step1.jpg")
 image2_path = get_resource_path("images/step2.jpg")
 image3_path = get_resource_path("images/step3.jpg")
-
 
 
 def show_image_window(image_path, message):
@@ -245,21 +343,12 @@ def main():
         return
     
     # Instructions 
-    show_image_window(image1_path, "Go to the link: https://www.dropbox.com/developers/apps and click the existing app")
-    show_image_window(image2_path, "Scroll down and Click on the 'Generate' button under Generate access token to generate an access token")
-    show_image_window(image3_path, "Copy the generated access token and paste it in the dialog box that will appear next")
 
-    # Enter Dropbox API key
-    root = Tk()
-    root.withdraw()  # Hide the main tkinter window
-    dropbox_key = simpledialog.askstring("Dropbox API Key", "Enter your Dropbox API key")
-    root.destroy()
-    if not dropbox_key:
-        print("No Dropbox API key entered. Exiting.")
+    # Get authenticated Dropbox client using OAuth
+    dbx = get_dropbox_client()
+    if not dbx:
+        print("Dropbox authentication failed. Exiting.")
         return
-
-    # Initialize Dropbox
-    dbx = dropbox.Dropbox(dropbox_key)
 
     # Select Dropbox folder path
     dropbox_path = select_dropbox_folder(dbx)

@@ -28,10 +28,9 @@ MacTag2Dropbox is a Python script that reads **Finder** tags from photos on macO
     conda env create -f environment.yml
     conda activate tag-dbx-env
     ```
-3. Install python dependencies with poetry:
+3. Install python dependencies with pip:
     ```bash
-    poetry config virtualenvs.create false
-    poetry install
+    pip install -r requirements.txt
     ```
 
 
